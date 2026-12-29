@@ -9,8 +9,8 @@ Usage:
 """
 
 import os
-import re
 import sys
+from pathlib import Path
 from typing import Optional
 
 
@@ -32,7 +32,17 @@ def find_first_from_line(lines: list[str]) -> str:
 
 def strip_build_alias(from_line: str) -> str:
     """Remove any trailing 'AS ...' alias from a FROM line."""
-    return re.sub(r"\s+AS\s+.*", "", from_line, flags=re.IGNORECASE)
+    upper = from_line.upper()
+    position = 0
+    while True:
+        index = upper.find("AS", position)
+        if index == -1:
+            return from_line
+        has_space_before = index > 0 and from_line[index - 1].isspace()
+        has_space_after = index + 2 < len(from_line) and from_line[index + 2].isspace()
+        if has_space_before and has_space_after:
+            return from_line[:index].rstrip()
+        position = index + 2
 
 
 def extract_tag_from_from_line(from_line: str) -> str:
@@ -49,6 +59,24 @@ def write_to_github_env(tag: str, github_env: Optional[str] = None) -> None:
             f.write(f"TAG={tag}\n")
 
 
+def resolve_dockerfile_path(path: str) -> str:
+    """Resolve a CLI path only when it names a Dockerfile in the repository."""
+    root = Path.cwd().resolve()
+    requested = Path(path)
+    if not requested.is_absolute():
+        requested = root / requested
+    requested = requested.resolve()
+    dockerfiles = {
+        dockerfile.resolve(): dockerfile
+        for dockerfile in root.glob("**/dockerfile")
+        if dockerfile.is_file()
+    }
+    try:
+        return str(dockerfiles[requested])
+    except KeyError as exc:
+        raise FileNotFoundError(f"Dockerfile not found in repository: {path}") from exc
+
+
 def extract_tag(dockerfile_path: str) -> str:
     """High-level function to extract a tag from a Dockerfile."""
     lines = read_dockerfile(dockerfile_path)
@@ -62,9 +90,8 @@ def main() -> None:
         print("Usage: python determine_tag.py <path-to-dockerfile>", file=sys.stderr)
         sys.exit(1)
 
-    dockerfile_path = sys.argv[1]
-
     try:
+        dockerfile_path = resolve_dockerfile_path(sys.argv[1])
         tag = extract_tag(dockerfile_path)
         print(f"TAG={tag}")
         write_to_github_env(tag, os.getenv("GITHUB_ENV"))
